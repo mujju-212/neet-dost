@@ -1,0 +1,10 @@
+﻿node_modules/
+__pycache__/
+*.pyc
+.env
+graphify-out/
+output/
+.expo/
+dist/
+web-build/
+*.log
