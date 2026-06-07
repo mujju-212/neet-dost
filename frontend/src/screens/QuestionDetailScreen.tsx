@@ -71,6 +71,25 @@ export function QuestionDetailScreen({ navigation }: { navigation?: any }) {
     };
   }, [currentQuestionId, params?.subject, params?.chapter]);
 
+  const bookmarkPayload = useMemo(
+    () => ({
+      questionId: data?.questionId ?? '',
+      subject: data?.subject ?? '',
+      chapter: data?.chapter ?? '',
+      topic: data?.topic ?? '',
+      year: data?.year ?? 0,
+      difficulty: data?.difficulty ?? '',
+      questionText: data?.questionText ?? '',
+      savedAt: new Date().toISOString(),
+    }),
+    [data],
+  );
+  const {
+    isBookmarked,
+    isBookmarkLoading,
+    toggleBookmark,
+  } = useQuestionBookmark(data?.questionId);
+
   if (!data) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -95,24 +114,6 @@ export function QuestionDetailScreen({ navigation }: { navigation?: any }) {
   const similarQuestionIds = data.similarQuestions.map((question) => question.questionId).filter(Boolean);
   const resolvedSubject = (params?.subject ?? data.subject) as SubjectFilter;
   const resolvedChapter = params?.chapter ?? data.chapter;
-  const bookmarkPayload = useMemo(
-    () => ({
-      questionId: data.questionId,
-      subject: data.subject,
-      chapter: data.chapter,
-      topic: data.topic,
-      year: data.year,
-      difficulty: data.difficulty,
-      questionText: data.questionText,
-      savedAt: new Date().toISOString(),
-    }),
-    [data],
-  );
-  const {
-    isBookmarked,
-    isBookmarkLoading,
-    toggleBookmark,
-  } = useQuestionBookmark(data.questionId);
 
   function openQuestion(questionId: string, index?: number, ids?: string[]) {
     const resolvedIds = (ids ?? questionIds).filter(Boolean);

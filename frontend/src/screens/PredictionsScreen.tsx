@@ -1,382 +1,399 @@
 import React, { useEffect, useState } from 'react';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
+  ActivityIndicator, Modal, ScrollView, StyleSheet, Text,
+  TouchableOpacity, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DrawerActions, useNavigation } from '@react-navigation/native';
-
 import { DonutChart } from '../components/charts/DonutChart';
-import { MiniSparkline } from '../components/charts/MiniSparkline';
 import { getPredictionsData } from '../services/neetApi';
 import { colors, radius, shadow, spacing, typography } from '../theme/tokens';
-import type { PredictionsData, SubjectFilter } from '../types';
+import type { PredictionItem, PredictionsData, SubjectFilter } from '../types';
 import type { AppNavigationProp } from '../navigation/types';
 
-type PredictionSubject = 'All Subjects' | 'Biology' | 'Chemistry' | 'Physics';
-
-const SUBJECTS: PredictionSubject[] = ['All Subjects', 'Biology', 'Chemistry', 'Physics'];
-const SUBJECT_ICONS: Record<string, string> = {
-  'All Subjects': 'view-grid-outline',
-  Biology: 'leaf',
-  Chemistry: 'flask-outline',
-  Physics: 'atom-variant',
+type PredSub = 'All Subjects' | 'Biology' | 'Chemistry' | 'Physics';
+const SUBJECTS: PredSub[] = ['All Subjects', 'Biology', 'Chemistry', 'Physics'];
+const SUB_ICONS: Record<string, { icon: string; accent: string; bg: string }> = {
+  'All Subjects': { icon: 'view-grid-outline', accent: colors.limeDeep, bg: '#F0F7D6' },
+  Biology: { icon: 'leaf', accent: '#4CAF50', bg: '#E8F5E9' },
+  Chemistry: { icon: 'flask-outline', accent: '#7C4DFF', bg: '#EDE7F6' },
+  Physics: { icon: 'atom-variant', accent: '#2196F3', bg: '#E3F2FD' },
 };
 
-export function PredictionsScreen() {
-  const [selectedSubject, setSelectedSubject] = useState<PredictionSubject>('All Subjects');
-  const [data, setData] = useState<PredictionsData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const { width } = useWindowDimensions();
-  const isNarrow = width < 380;
-  const navigation = useNavigation<AppNavigationProp>();
-  const [showAllPredictions, setShowAllPredictions] = useState(false);
+const confColor = (s: number) => s >= 75 ? colors.green : s >= 50 ? colors.yellow : colors.red;
 
-  const goToChapter = (subject?: string, chapter?: string) => {
-    if (!subject || !chapter) return;
-    navigation.navigate('ChapterDetail', { subject: subject as SubjectFilter, chapter });
-  };
-  const goToAnalytics = () => navigation.navigate('Analytics');
-  const goToChat = () => navigation.navigate('Chat');
-  const openDrawer = () => navigation.dispatch(DrawerActions.openDrawer());
+export function PredictionsScreen() {
+  const [sel, setSel] = useState<PredSub>('All Subjects');
+  const [data, setData] = useState<PredictionsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState<PredictionItem | null>(null);
+  const { width } = useWindowDimensions();
+  const nav = useNavigation<AppNavigationProp>();
 
   useEffect(() => {
-    let isMounted = true;
-    setIsLoading(true);
+    let m = true;
+    setLoading(true);
     getPredictionsData()
-      .then((payload) => {
-        if (isMounted) {
-          setData(payload);
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setData(null);
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      });
-    return () => {
-      isMounted = false;
-    };
+      .then(d => m && setData(d))
+      .catch(() => m && setData(null))
+      .finally(() => m && setLoading(false));
+    return () => { m = false; };
   }, []);
 
   if (!data) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <View style={styles.loadingWrap}>
+      <SafeAreaView style={s.safe} edges={['top']}>
+        <View style={s.center}>
           <MaterialCommunityIcons name="cloud-off-outline" size={36} color={colors.textMuted} />
-          <Text style={styles.loadingTitle}>Predictions unavailable</Text>
-          <Text style={styles.loadingText}>
-            {isLoading ? 'Loading predictions...' : 'Check backend connection.'}
-          </Text>
+          <Text style={s.centerTitle}>{loading ? 'Loading predictions...' : 'Predictions unavailable'}</Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  const subjectKey = selectedSubject === 'All Subjects' ? 'All' : selectedSubject;
-  const predictions = data.predictions[subjectKey as SubjectFilter] ?? data.predictions.All;
-  const visiblePredictions = showAllPredictions ? predictions : predictions.slice(0, 8);
+  const subKey = sel === 'All Subjects' ? 'All' : sel;
+  const predictions = data.predictions[subKey as SubjectFilter] ?? data.predictions.All;
+
+  // Stats for current view
+  const totalQ = predictions.reduce((a, p) => a + p.count, 0);
+  const avgConf = predictions.length
+    ? Math.round(predictions.reduce((a, p) => a + p.confidenceScore, 0) / predictions.length)
+    : 0;
+  const highCount = predictions.filter(p => p.confidence === 'HIGH').length;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+    <SafeAreaView style={s.safe} edges={['top']}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
         {/* Header */}
-        <View style={styles.headerRow}>
-          <View>
-            <View style={styles.brandRow}>
-              <Text style={styles.screenTitle}>Predictions</Text>
-              <Text style={styles.sparkle}>✦✦</Text>
-            </View>
-            <Text style={styles.screenSubtitle}>AI-powered chapter predictions for NEET 2026</Text>
+        <View style={s.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.title}>Predictions <Text style={{ color: colors.limeDeep }}>✦✦</Text></Text>
+            <Text style={s.subtitle}>AI-powered chapter predictions for NEET 2026</Text>
           </View>
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              style={styles.iconButton}
-              activeOpacity={0.85}
-              onPress={openDrawer}
-            >
-              <Feather name="menu" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.iconButton}
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('Notifications')}
-            >
-              <Feather name="bell" size={20} color={colors.text} />
-              <View style={styles.notificationDot} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.avatarWrap}
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('Profile')}
-            >
-              <View style={styles.avatarAccent} />
-              <Text style={styles.avatarText}>M</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity style={s.iconBtn} onPress={() => nav.dispatch(DrawerActions.openDrawer())}>
+            <Feather name="menu" size={20} color={colors.text} />
+          </TouchableOpacity>
         </View>
 
-        {/* Subject Filter */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subjectScroll}>
-          <View style={styles.subjectChips}>
-            {SUBJECTS.map((subject) => {
-              const active = selectedSubject === subject;
+        {/* ML Disclaimer */}
+        <View style={s.disclaimer}>
+          <MaterialCommunityIcons name="information-outline" size={16} color="#A67C3B" />
+          <Text style={s.disclaimerText}>
+            Predictions are ML-generated based on historical NEET patterns. Use as reference only — do not rely solely on these scores.
+          </Text>
+        </View>
+
+        {/* Subject Cards */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -spacing.lg }}>
+          <View style={s.cardRow}>
+            {SUBJECTS.map(sub => {
+              const active = sel === sub;
+              const meta = SUB_ICONS[sub];
+              const subPreds = sub === 'All Subjects'
+                ? data.predictions.All
+                : data.predictions[sub as SubjectFilter] ?? [];
+              const subAvgConf = subPreds.length
+                ? Math.round(subPreds.reduce((a, p) => a + p.confidenceScore, 0) / subPreds.length) : 0;
               return (
-                <TouchableOpacity
-                  key={subject}
-                  style={[styles.chip, active && styles.chipActive]}
-                  activeOpacity={0.85}
-                  onPress={() => setSelectedSubject(subject)}
-                >
-                  <MaterialCommunityIcons
-                    name={SUBJECT_ICONS[subject] as never}
-                    size={16}
-                    color={active ? colors.black : colors.textSoft}
-                  />
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{subject}</Text>
+                <TouchableOpacity key={sub} style={[s.subCard, active && { borderColor: meta.accent, borderWidth: 2 }]}
+                  onPress={() => setSel(sub)} activeOpacity={0.85}>
+                  <View style={[s.subCardIcon, { backgroundColor: meta.bg }]}>
+                    <MaterialCommunityIcons name={meta.icon as never} size={22} color={meta.accent} />
+                  </View>
+                  <Text style={s.subCardName}>{sub === 'All Subjects' ? 'All' : sub}</Text>
+                  <Text style={s.subCardCount}>{subPreds.length} chapters</Text>
+                  <View style={[s.subCardBadge, { backgroundColor: confColor(subAvgConf) + '22' }]}>
+                    <Text style={[s.subCardBadgeText, { color: confColor(subAvgConf) }]}>{subAvgConf}%</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
           </View>
         </ScrollView>
 
-        {/* Overall Confidence Card */}
-        <View style={[styles.confidenceCard, isNarrow && styles.confidenceCardNarrow]}>
-          <View style={styles.confidenceLeft}>
-            <Text style={styles.confidenceLabel}>Overall Prediction Confidence</Text>
-            <Text style={styles.confidenceValue}>{data.overallConfidence}%</Text>
-            <Text style={styles.confidenceDescription}>High chance of accurate predictions</Text>
-            <View style={styles.confidenceDelta}>
-              <Feather name="arrow-up" size={13} color={colors.limeDeep} />
-              <Text style={styles.confidenceDeltaText}>{data.confidenceDelta}</Text>
+        {/* Stats Row */}
+        <View style={s.statsRow}>
+          {[
+            { label: 'Chapters', value: predictions.length, icon: 'book-open-outline' },
+            { label: 'Total Qs', value: totalQ, icon: 'file-document-outline' },
+            { label: 'Avg Conf', value: `${avgConf}%`, icon: 'chart-bar' },
+            { label: 'High Prob', value: highCount, icon: 'star-four-points-outline' },
+          ].map(st => (
+            <View key={st.label} style={s.statCard}>
+              <MaterialCommunityIcons name={st.icon as never} size={16} color={colors.textSoft} />
+              <Text style={s.statVal}>{st.value}</Text>
+              <Text style={s.statLbl}>{st.label}</Text>
             </View>
-          </View>
-          <View style={styles.confidenceRight}>
-            <View style={styles.confidenceRingWrap}>
-              <DonutChart
-                size={90}
-                strokeWidth={10}
-                segments={[
-                  { value: data.overallConfidence, color: colors.limeDeep },
-                  { value: 100 - data.overallConfidence, color: '#ECECE8' },
-                ]}
-              />
-              <View style={styles.confidenceRingCenter}>
-                <MaterialCommunityIcons name="star-four-points" size={22} color={colors.limeDeep} />
-              </View>
-            </View>
-            <Text style={styles.confidenceRingLabel}>High</Text>
-            <Text style={styles.confidenceRingLabelSub}>Confidence</Text>
-          </View>
-        </View>
-
-        {/* Most Likely Chapters */}
-        <View style={styles.sectionHeaderInline}>
-          <Text style={styles.sectionTitle}>Most Likely Chapters (High Probability)</Text>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setShowAllPredictions((prev) => !prev)}
-          >
-            <Text style={styles.linkText}>{showAllPredictions ? 'Show Less' : 'View All'}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.predictionsCard}>
-          {visiblePredictions.map((item) => (
-            <TouchableOpacity
-              key={`${item.subject}-${item.chapter}`}
-              style={[styles.predictionRow, isNarrow && styles.predictionRowNarrow]}
-              activeOpacity={0.85}
-              onPress={() => goToChapter(item.subject, item.chapter)}
-            >
-              <Text style={styles.predictionRank}>{String(item.rank).padStart(2, '0')}</Text>
-              <View style={styles.predictionIconWrap}>
-                <MaterialCommunityIcons name={item.icon as never} size={18} color={colors.text} />
-              </View>
-              <View style={[styles.predictionContent, isNarrow && styles.predictionContentNarrow]}>
-                <View style={styles.predictionTitleRow}>
-                  <Text style={styles.predictionTitle} numberOfLines={2} ellipsizeMode="tail">
-                    {item.chapter}
-                  </Text>
-                  <View style={[styles.confidenceBadge, { backgroundColor: item.confidence === 'HIGH' ? '#E8F5A4' : '#FFF0D4' }]}>
-                    <Text style={[styles.confidenceBadgeText, { color: item.confidence === 'HIGH' ? '#818A1B' : '#A67C3B' }]}>{item.confidence}</Text>
-                  </View>
-                </View>
-                <Text style={styles.predictionMeta}>{item.subject} • {item.classLevel}</Text>
-                <Text style={styles.predictionTrend}>
-                  <MaterialCommunityIcons name="chart-bar" size={12} color={colors.textMuted} />{' '}{item.trend}
-                </Text>
-              </View>
-              <View style={[styles.predictionProbWrap, isNarrow && styles.predictionProbWrapNarrow]}>
-                <Text style={styles.predictionProb}>{item.probability}%</Text>
-                <Text style={styles.predictionProbLabel}>Probability</Text>
-                <View style={styles.predictionSparkline}>
-                  <MiniSparkline values={item.sparkline} color={item.color} width={50} height={18} strokeWidth={1.8} />
-                </View>
-                <Text style={styles.predictionDelta}>{item.trendDelta}</Text>
-              </View>
-              <Feather name="chevron-right" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
           ))}
         </View>
 
-        {/* Prediction Distribution */}
-        <View style={styles.distributionSection}>
-          <Text style={styles.sectionTitle}>Prediction Distribution</Text>
-          <View style={[styles.distributionCard, isNarrow && styles.distributionCardNarrow]}>
-            <View style={styles.distributionLeft}>
-              <View style={styles.donutWrap}>
-                <DonutChart
-                  size={110}
-                  strokeWidth={14}
-                  segments={data.distribution.items.map((item) => ({
-                    value: item.count,
-                    color: item.color,
-                  }))}
-                />
-                <View style={styles.donutCenter}>
-                  <Text style={styles.donutCenterValue}>{data.distribution.total}</Text>
-                  <Text style={styles.donutCenterLabel}>Chapters</Text>
+        {/* Chapter Table */}
+        <View style={s.card}>
+          <Text style={s.cardTitle}>Important Chapters — {sel}</Text>
+          <Text style={s.cardSub}>Tap any row for detailed analysis</Text>
+
+          {/* Table Header */}
+          <View style={s.tableHead}>
+            <Text style={[s.th, { flex: 2.5 }]}>Chapter</Text>
+            <Text style={[s.th, { width: 36, textAlign: 'center' }]}>Cls</Text>
+            <Text style={[s.th, { width: 32, textAlign: 'center' }]}>Qs</Text>
+            <Text style={[s.th, { width: 40, textAlign: 'center' }]}>Marks</Text>
+            <Text style={[s.th, { width: 42, textAlign: 'center' }]}>Conf</Text>
+            <Text style={[s.th, { width: 38, textAlign: 'center' }]}>Wt%</Text>
+          </View>
+
+          {predictions.map((p, i) => {
+            const confPct = p.confidenceScore;
+            return (
+              <TouchableOpacity key={`${p.subject}-${p.chapter}`} style={[s.tableRow, i % 2 === 0 && s.tableRowAlt]}
+                onPress={() => setDetail(p)} activeOpacity={0.8}>
+                <View style={{ flex: 2.5 }}>
+                  <Text style={s.chapterName} numberOfLines={1}>{p.chapter}</Text>
+                  <Text style={s.chapterMeta}>{p.subject} • {p.direction}</Text>
                 </View>
-              </View>
-              <View style={styles.distributionLegend}>
-                {data.distribution.items.map((item) => (
-                  <View key={item.label} style={styles.legendRow}>
-                    <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-                    <Text style={styles.legendLabel}>{item.label}</Text>
-                    <Text style={styles.legendValue}>{item.count} ({item.percent}%)</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-            <View style={styles.explainerCard}>
-              <Text style={styles.explainerTitle}>{data.explainer.title}</Text>
-              <Text style={styles.explainerDescription}>{data.explainer.description}</Text>
-              <TouchableOpacity activeOpacity={0.85} style={styles.explainerCta} onPress={goToAnalytics}>
-                <Text style={styles.explainerCtaText}>{data.explainer.cta}</Text>
-                <Feather name="chevron-right" size={14} color={colors.textSoft} />
+                <Text style={[s.td, { width: 36, textAlign: 'center' }]}>{p.classLevel.replace('Class ', '')}</Text>
+                <Text style={[s.td, { width: 32, textAlign: 'center' }]}>{p.expectedQ.low}-{p.expectedQ.high}</Text>
+                <Text style={[s.td, { width: 40, textAlign: 'center' }]}>{p.expectedQ.marks_low}-{p.expectedQ.marks_high}</Text>
+                <View style={{ width: 42, alignItems: 'center' }}>
+                  <Text style={[s.confBadge, { color: confColor(confPct), backgroundColor: confColor(confPct) + '18' }]}>
+                    {confPct}%
+                  </Text>
+                </View>
+                <Text style={[s.td, { width: 38, textAlign: 'center', fontWeight: '700' }]}>{p.weightage.toFixed(1)}</Text>
               </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Confidence Distribution */}
+        <View style={s.card}>
+          <Text style={s.cardTitle}>Confidence Distribution</Text>
+          <View style={s.distRow}>
+            <DonutChart
+              size={100}
+              strokeWidth={12}
+              segments={data.distribution.items.map(d => ({ value: d.count || 1, color: d.color }))}
+            />
+            <View style={s.distLegend}>
+              {data.distribution.items.map(d => (
+                <View key={d.label} style={s.legendRow}>
+                  <View style={[s.legendDot, { backgroundColor: d.color }]} />
+                  <Text style={s.legendLabel}>{d.label}</Text>
+                  <Text style={s.legendVal}>{d.count} ({d.percent}%)</Text>
+                </View>
+              ))}
             </View>
           </View>
         </View>
 
-        {/* AI Recommendation */}
-        <LinearGradient
-          colors={['#E9F78C', '#D9F74A']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[styles.recommendCard, isNarrow && styles.recommendCardNarrow]}
-        >
-          <View style={styles.recommendIcon}>
-            <MaterialCommunityIcons name="star-four-points" size={18} color={colors.lime} />
-          </View>
-          <View style={styles.recommendContent}>
-            <Text style={styles.recommendTitle}>{data.recommendation.title}</Text>
-            <Text style={styles.recommendDescription}>{data.recommendation.description}</Text>
-          </View>
-          <TouchableOpacity activeOpacity={0.9} style={styles.recommendCta} onPress={goToChat}>
-            <Text style={styles.recommendCtaText}>{data.recommendation.cta}</Text>
-            <Feather name="chevron-right" size={16} color={colors.lime} />
-          </TouchableOpacity>
-        </LinearGradient>
+        {/* Difficulty Overview */}
+        <View style={s.card}>
+          <Text style={s.cardTitle}>Subject Difficulty Profile</Text>
+          {(['Biology', 'Chemistry', 'Physics'] as const).map(sub => {
+            const subPreds = data.predictions[sub as SubjectFilter] ?? [];
+            const subAvg = subPreds.length
+              ? Math.round(subPreds.reduce((a, p) => a + p.confidenceScore, 0) / subPreds.length) : 0;
+            const highP = subPreds.filter(p => p.confidence === 'HIGH').length;
+            const medP = subPreds.filter(p => p.confidence === 'MEDIUM').length;
+            const lowP = subPreds.filter(p => p.confidence === 'LOW').length;
+            const diffLabel = subAvg >= 70 ? 'Easy to predict' : subAvg >= 50 ? 'Moderately predictable' : 'Hard to predict';
+            return (
+              <View key={sub} style={s.diffRow}>
+                <View style={[s.diffIcon, { backgroundColor: SUB_ICONS[sub].bg }]}>
+                  <MaterialCommunityIcons name={SUB_ICONS[sub].icon as never} size={18} color={SUB_ICONS[sub].accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.diffName}>{sub}</Text>
+                  <Text style={s.diffMeta}>{diffLabel} • Avg {subAvg}%</Text>
+                </View>
+                <View style={s.diffBadges}>
+                  <Text style={[s.diffBadge, { backgroundColor: '#E8F5E9', color: colors.green }]}>H:{highP}</Text>
+                  <Text style={[s.diffBadge, { backgroundColor: '#FFF8E1', color: '#A67C3B' }]}>M:{medP}</Text>
+                  <Text style={[s.diffBadge, { backgroundColor: '#FDE8E8', color: colors.red }]}>L:{lowP}</Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
       </ScrollView>
+
+      {/* Chapter Detail Modal */}
+      <Modal visible={!!detail} transparent animationType="slide" onRequestClose={() => setDetail(null)}>
+        <View style={s.modalOverlay}>
+          <View style={s.modalContent}>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {detail && (
+                <>
+                  <View style={s.modalHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.modalTitle}>{detail.chapter}</Text>
+                      <Text style={s.modalSub}>{detail.subject} • {detail.classLevel}</Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setDetail(null)} style={s.modalClose}>
+                      <Feather name="x" size={20} color={colors.text} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* ML Disclaimer in modal */}
+                  <View style={[s.disclaimer, { marginHorizontal: 0 }]}>
+                    <MaterialCommunityIcons name="robot-outline" size={14} color="#A67C3B" />
+                    <Text style={[s.disclaimerText, { fontSize: 10 }]}>
+                      ML-generated prediction. Use as study reference only.
+                    </Text>
+                  </View>
+
+                  {/* Score cards */}
+                  <View style={s.modalStats}>
+                    {[
+                      { label: 'Confidence', value: `${detail.confidenceScore}%`, color: confColor(detail.confidenceScore) },
+                      { label: 'Expected Qs', value: `${detail.expectedQ.low}-${detail.expectedQ.high}`, color: colors.text },
+                      { label: 'Expected Marks', value: `${detail.expectedQ.marks_low}-${detail.expectedQ.marks_high}`, color: colors.limeDeep },
+                      { label: 'Weightage', value: `${detail.weightage.toFixed(1)}%`, color: colors.text },
+                    ].map(ms => (
+                      <View key={ms.label} style={s.modalStatCard}>
+                        <Text style={[s.modalStatVal, { color: ms.color }]}>{ms.value}</Text>
+                        <Text style={s.modalStatLbl}>{ms.label}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  {/* Info row */}
+                  <View style={s.modalInfoRow}>
+                    <View style={s.modalInfoItem}>
+                      <Text style={s.modalInfoLabel}>Trend</Text>
+                      <Text style={s.modalInfoVal}>{detail.direction}</Text>
+                    </View>
+                    <View style={s.modalInfoItem}>
+                      <Text style={s.modalInfoLabel}>Avg/Year</Text>
+                      <Text style={s.modalInfoVal}>{detail.avgPerYear.toFixed(1)} Qs</Text>
+                    </View>
+                    <View style={s.modalInfoItem}>
+                      <Text style={s.modalInfoLabel}>Total Qs</Text>
+                      <Text style={s.modalInfoVal}>{detail.count}</Text>
+                    </View>
+                    <View style={s.modalInfoItem}>
+                      <Text style={s.modalInfoLabel}>Streak</Text>
+                      <Text style={s.modalInfoVal}>{Math.round(detail.streak * 100)}%</Text>
+                    </View>
+                  </View>
+                  {detail.isOverdue && detail.yearsGap != null && (
+                    <View style={[s.disclaimer, { marginHorizontal: 0, backgroundColor: '#FDE8E8' }]}>
+                      <MaterialCommunityIcons name="alert-outline" size={14} color={colors.red} />
+                      <Text style={[s.disclaimerText, { color: colors.red }]}>
+                        Overdue — not appeared for {detail.yearsGap} year(s). High chance of return.
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* Reasons */}
+                  <Text style={[s.cardTitle, { marginTop: 14 }]}>Why This Chapter Is Predicted</Text>
+                  {detail.reasons.length > 0 ? detail.reasons.map((r, i) => (
+                    <View key={i} style={s.reasonRow}>
+                      <MaterialCommunityIcons name="check-circle" size={14} color={colors.limeDeep} />
+                      <Text style={s.reasonText}>{r}</Text>
+                    </View>
+                  )) : (
+                    <Text style={s.reasonText}>Moderate signals across frequency, trend and gap.</Text>
+                  )}
+
+                  {/* Expected question types */}
+                  <Text style={[s.cardTitle, { marginTop: 14 }]}>Expected Question Types</Text>
+                  <Text style={s.modalMeta}>
+                    Based on historical patterns, expect {detail.direction === 'Rising' ? 'more' : 'similar'} conceptual
+                    and application-based questions. {detail.avgPerYear >= 3
+                      ? 'This is a core chapter — prepare all topics thoroughly.'
+                      : detail.avgPerYear >= 1.5
+                        ? 'Regular chapter — focus on high-weightage topics.'
+                        : 'Selective chapter — focus on frequently repeated topics.'}
+                  </Text>
+
+                  <TouchableOpacity style={s.modalCta}
+                    onPress={() => { setDetail(null); nav.navigate('ChapterDetail', { subject: detail.subject as SubjectFilter, chapter: detail.chapter }); }}>
+                    <Text style={s.modalCtaText}>View Chapter Details</Text>
+                    <Feather name="arrow-right" size={16} color={colors.black} />
+                  </TouchableOpacity>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
-  loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
-  loadingTitle: { marginTop: spacing.md, fontSize: typography.title, fontWeight: '700', color: colors.text },
-  loadingText: { marginTop: spacing.sm, fontSize: typography.subtitle, color: colors.textMuted, textAlign: 'center' },
-  content: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: 130, gap: spacing.lg },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: spacing.sm },
-  brandRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
-  screenTitle: { fontSize: 25, fontWeight: '800', color: colors.text },
-  sparkle: { color: colors.limeDeep, fontSize: 14, lineHeight: 24, marginTop: 2 },
-  screenSubtitle: { marginTop: 4, color: colors.textMuted, fontSize: typography.subtitle },
-  headerActions: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  iconButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', ...shadow },
-  notificationDot: { position: 'absolute', top: 11, right: 11, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.limeDeep, borderWidth: 2, borderColor: colors.surface },
-  avatarWrap: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', ...shadow },
-  avatarAccent: { position: 'absolute', right: -4, top: -4, width: 30, height: 30, borderRadius: 15, backgroundColor: colors.lime },
-  avatarText: { fontSize: 18, fontWeight: '800', color: colors.text },
-  subjectScroll: { marginHorizontal: -spacing.lg },
-  subjectChips: { flexDirection: 'row', gap: 10, paddingHorizontal: spacing.lg },
-  chip: { backgroundColor: '#EFEFEA', borderRadius: radius.pill, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  chipActive: { backgroundColor: colors.lime },
-  chipText: { color: colors.textSoft, fontSize: typography.body, fontWeight: '600' },
-  chipTextActive: { color: colors.black },
-  confidenceCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, flexDirection: 'row', justifyContent: 'space-between', ...shadow },
-  confidenceCardNarrow: { flexDirection: 'column', alignItems: 'flex-start', gap: 12 },
-  confidenceLeft: { flex: 1 },
-  confidenceLabel: { color: colors.textMuted, fontSize: typography.body },
-  confidenceValue: { fontSize: 38, fontWeight: '800', color: colors.text, marginTop: 4 },
-  confidenceDescription: { color: colors.textSoft, fontSize: typography.body, marginTop: 4 },
-  confidenceDelta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
-  confidenceDeltaText: { color: colors.limeDeep, fontSize: typography.caption, fontWeight: '700' },
-  confidenceRight: { alignItems: 'center' },
-  confidenceRingWrap: { position: 'relative' },
-  confidenceRingCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'center', alignItems: 'center' },
-  confidenceRingLabel: { marginTop: 6, color: colors.text, fontSize: typography.subtitle, fontWeight: '800' },
-  confidenceRingLabelSub: { color: colors.textMuted, fontSize: typography.caption },
-  sectionHeaderInline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 6 },
-  sectionTitle: { fontSize: typography.title, fontWeight: '800', color: colors.text },
-  linkText: { color: colors.limeDeep, fontSize: typography.caption, fontWeight: '700' },
-  predictionsCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, ...shadow },
-  predictionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#F0F0ED', flexWrap: 'wrap', rowGap: 8 },
-  predictionRowNarrow: { alignItems: 'flex-start' },
-  predictionRank: { width: 24, color: colors.textMuted, fontSize: typography.subtitle, fontWeight: '800', textAlign: 'center' },
-  predictionIconWrap: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#EAF2C8', alignItems: 'center', justifyContent: 'center' },
-  predictionContent: { flex: 1, minWidth: 160, flexShrink: 1 },
-  predictionContentNarrow: { minWidth: 0 },
-  predictionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  predictionTitle: { flex: 1, color: colors.text, fontSize: typography.subtitle, fontWeight: '700', flexShrink: 1 },
-  confidenceBadge: { borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 4 },
-  confidenceBadgeText: { fontSize: 9, fontWeight: '800' },
-  predictionMeta: { color: colors.textMuted, fontSize: typography.caption, marginTop: 2 },
-  predictionTrend: { color: colors.textMuted, fontSize: typography.caption, marginTop: 2 },
-  predictionProbWrap: { alignItems: 'flex-end', minWidth: 60 },
-  predictionProbWrapNarrow: { width: '100%', alignItems: 'flex-start' },
-  predictionProb: { fontSize: 20, fontWeight: '800', color: colors.text },
-  predictionProbLabel: { color: colors.textMuted, fontSize: 9 },
-  predictionSparkline: { marginTop: 4 },
-  predictionDelta: { color: colors.limeDeep, fontSize: 10, fontWeight: '700', marginTop: 2 },
-  distributionSection: { gap: 12 },
-  distributionCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, flexDirection: 'row', gap: 16, ...shadow },
-  distributionCardNarrow: { flexDirection: 'column' },
-  distributionLeft: { flex: 1, alignItems: 'center' },
-  donutWrap: { position: 'relative' },
-  donutCenter: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'center', alignItems: 'center' },
-  donutCenterValue: { fontSize: 20, fontWeight: '800', color: colors.text },
-  donutCenterLabel: { color: colors.textMuted, fontSize: 10 },
-  distributionLegend: { marginTop: 12, gap: 6, width: '100%' },
+const s = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  centerTitle: { fontSize: 14, color: colors.textMuted },
+  scroll: { paddingHorizontal: spacing.lg, paddingBottom: 80, gap: 14 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: spacing.sm },
+  title: { fontSize: 24, fontWeight: '800', color: colors.text },
+  subtitle: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+  iconBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', ...shadow },
+
+  disclaimer: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FFF8E1', borderRadius: radius.md, padding: 10, borderLeftWidth: 3, borderLeftColor: '#F3B36E' },
+  disclaimerText: { flex: 1, fontSize: 11, color: '#A67C3B', lineHeight: 16 },
+
+  cardRow: { flexDirection: 'row', gap: 10, paddingHorizontal: spacing.lg },
+  subCard: { width: 110, backgroundColor: colors.surface, borderRadius: radius.lg, padding: 14, alignItems: 'center', gap: 6, ...shadow, borderWidth: 2, borderColor: 'transparent' },
+  subCardIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  subCardName: { fontSize: 13, fontWeight: '800', color: colors.text },
+  subCardCount: { fontSize: 10, color: colors.textMuted },
+  subCardBadge: { borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
+  subCardBadgeText: { fontSize: 11, fontWeight: '800' },
+
+  statsRow: { flexDirection: 'row', gap: 8 },
+  statCard: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.md, padding: 10, alignItems: 'center', gap: 4, ...shadow },
+  statVal: { fontSize: 18, fontWeight: '900', color: colors.text },
+  statLbl: { fontSize: 9, color: colors.textMuted },
+
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, ...shadow, gap: 8 },
+  cardTitle: { fontSize: 14, fontWeight: '800', color: colors.text },
+  cardSub: { fontSize: 11, color: colors.textMuted, marginTop: -4 },
+
+  tableHead: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  th: { fontSize: 10, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' as any },
+  tableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 0.5, borderBottomColor: colors.border },
+  tableRowAlt: { backgroundColor: '#FAFAF7' },
+  chapterName: { fontSize: 12, fontWeight: '700', color: colors.text },
+  chapterMeta: { fontSize: 9, color: colors.textMuted, marginTop: 1 },
+  td: { fontSize: 12, color: colors.text },
+  confBadge: { fontSize: 10, fontWeight: '800', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
+
+  distRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  distLegend: { flex: 1, gap: 6 },
   legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
-  legendLabel: { flex: 1, color: colors.textSoft, fontSize: typography.caption },
-  legendValue: { color: colors.text, fontSize: typography.caption, fontWeight: '700' },
-  explainerCard: { flex: 1, backgroundColor: '#FAFAF8', borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
-  explainerTitle: { color: colors.text, fontSize: typography.subtitle, fontWeight: '800' },
-  explainerDescription: { color: colors.textSoft, fontSize: typography.body, lineHeight: 18, marginTop: 8 },
-  explainerCta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
-  explainerCtaText: { color: colors.textSoft, fontSize: typography.body, fontWeight: '600' },
-  recommendCard: { borderRadius: radius.lg, padding: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap', rowGap: 10, ...shadow },
-  recommendCardNarrow: { flexDirection: 'column', alignItems: 'flex-start' },
-  recommendIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.black, alignItems: 'center', justifyContent: 'center' },
-  recommendContent: { flex: 1, minWidth: 180 },
-  recommendTitle: { color: colors.text, fontSize: typography.subtitle, fontWeight: '800' },
-  recommendDescription: { color: colors.text, fontSize: typography.body, lineHeight: 18, marginTop: 4 },
-  recommendCta: { backgroundColor: colors.black, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
-  recommendCtaText: { color: colors.lime, fontSize: typography.body, fontWeight: '700' },
+  legendLabel: { flex: 1, fontSize: 11, color: colors.textSoft },
+  legendVal: { fontSize: 11, fontWeight: '700', color: colors.text },
+
+  diffRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: colors.border },
+  diffIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  diffName: { fontSize: 13, fontWeight: '700', color: colors.text },
+  diffMeta: { fontSize: 10, color: colors.textMuted },
+  diffBadges: { flexDirection: 'row', gap: 4 },
+  diffBadge: { fontSize: 9, fontWeight: '800', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+
+  // Modal
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  modalContent: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, maxHeight: '85%' },
+  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 10 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: colors.text },
+  modalSub: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+  modalClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  modalStats: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  modalStatCard: { flex: 1, backgroundColor: colors.surfaceMuted, borderRadius: radius.md, padding: 10, alignItems: 'center' },
+  modalStatVal: { fontSize: 18, fontWeight: '900' },
+  modalStatLbl: { fontSize: 9, color: colors.textMuted, marginTop: 2 },
+  modalInfoRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  modalInfoItem: { flex: 1, backgroundColor: '#FAFAF7', borderRadius: radius.sm, padding: 8 },
+  modalInfoLabel: { fontSize: 9, color: colors.textMuted },
+  modalInfoVal: { fontSize: 13, fontWeight: '700', color: colors.text, marginTop: 2 },
+  reasonRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 6 },
+  reasonText: { flex: 1, fontSize: 12, color: colors.textSoft, lineHeight: 18 },
+  modalMeta: { fontSize: 12, color: colors.textSoft, lineHeight: 18, marginTop: 4 },
+  modalCta: { backgroundColor: colors.lime, borderRadius: radius.lg, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16 },
+  modalCtaText: { fontSize: 14, fontWeight: '800', color: colors.black },
 });

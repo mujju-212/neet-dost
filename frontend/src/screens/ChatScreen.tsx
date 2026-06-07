@@ -1,414 +1,377 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
+  FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform,
+  ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DrawerActions, useNavigation } from '@react-navigation/native';
-
-import { colors, radius, shadow, spacing, typography } from '../theme/tokens';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LatexText } from '../components/LatexText';
 import { sendChatMessage } from '../services/neetApi';
+import type { ChatResponse } from '../services/neetApi';
+import { colors, radius, shadow, spacing, typography } from '../theme/tokens';
 import type { AppNavigationProp } from '../navigation/types';
 
-const SUBJECTS = ['All Subjects', 'Biology', 'Chemistry', 'Physics'];
-const SUBJECT_ICONS: Record<string, string> = {
-  'All Subjects': 'view-grid-outline',
-  Biology: 'leaf',
-  Chemistry: 'flask-outline',
-  Physics: 'atom-variant',
-};
-
-const MODES = [
-  { key: 'Smart', icon: 'auto-fix', active: true },
-  { key: 'Study', icon: 'book-open-page-variant-outline', active: false },
-  { key: 'Practice', icon: 'pencil-outline', active: false },
-];
-
-const CHAT_SUGGESTIONS = [
-  { text: 'Explain electrostatic potential.', icon: 'lightbulb-outline', bg: '#F1EEFF' },
-  { text: 'Make a 7-day revision plan.', icon: 'format-list-checks', bg: '#F1EEFF' },
-  { text: 'Give 10 MCQs from a chapter.', icon: 'clipboard-text-outline', bg: '#F1EEFF' },
-] as const;
-
-const CHAT_FOLLOWUPS = ['Give an example', 'Explain simply', 'Show steps'] as const;
-
-type ChatMessage = {
-  role: 'user' | 'assistant';
+/* ── Types ─────────────────────────────────── */
+type ChatMsg = {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
   text: string;
-  timestamp: string;
+  time: string;
+  intent?: string;
+};
+type ChatSession = { id: string; title: string; messages: ChatMsg[]; mode: string; created: number };
+type ChatMode = 'mentor' | 'analytics' | 'study';
+
+const MODE_META: Record<ChatMode, { label: string; icon: string; desc: string; color: string }> = {
+  mentor:    { label: 'Mentor',    icon: 'school-outline',           desc: 'NEET guidance & motivation', color: colors.limeDeep },
+  analytics: { label: 'Analytics', icon: 'chart-bar',               desc: 'Stats, trends & predictions', color: colors.blue },
+  study:     { label: 'Study Guide', icon: 'book-open-page-variant-outline', desc: 'Concepts & revision help', color: colors.violet },
 };
 
-export function ChatScreen() {
-  const [selectedSubject, setSelectedSubject] = useState('All Subjects');
-  const [inputText, setInputText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [showWelcome, setShowWelcome] = useState(messages.length === 0);
-  const [sending, setSending] = useState(false);
-  const { width } = useWindowDimensions();
-  const isNarrow = width < 360;
-  const insets = useSafeAreaInsets();
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const navigation = useNavigation<AppNavigationProp>();
-  const bottomBarOffset = 0;
-  const openDrawer = () => navigation.dispatch(DrawerActions.openDrawer());
+const SUGGESTIONS: Record<ChatMode, { text: string; icon: string }[]> = {
+  mentor: [
+    { text: 'How should I plan my last 30 days before NEET?', icon: 'calendar-outline' },
+    { text: 'Which subjects should I prioritize?', icon: 'star-outline' },
+    { text: 'I am feeling stressed about my preparation.', icon: 'heart-outline' },
+  ],
+  analytics: [
+    { text: 'What are the most important Biology chapters?', icon: 'leaf' },
+    { text: 'Show me trending chapters in Physics', icon: 'trending-up' },
+    { text: 'Which chapters are overdue for questions?', icon: 'alert-circle-outline' },
+  ],
+  study: [
+    { text: 'Explain the Krebs cycle simply.', icon: 'lightbulb-outline' },
+    { text: 'Give me 10 MCQs on Chemical Bonding.', icon: 'clipboard-text-outline' },
+    { text: 'Make a 7-day revision plan for Biology.', icon: 'format-list-checks' },
+  ],
+};
 
+const STORAGE_KEY = 'neetdost_chat_sessions';
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/* ── Component ─────────────────────────────── */
+export function ChatScreen() {
+  const nav = useNavigation<AppNavigationProp>();
+  const insets = useSafeAreaInsets();
+  const flatRef = useRef<FlatList>(null);
+
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [mode, setMode] = useState<ChatMode>('mentor');
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [kbVisible, setKbVisible] = useState(false);
+
+  const active = sessions.find(s => s.id === activeId) ?? null;
+  const messages = active?.messages ?? [];
+
+  /* ── Persistence ── */
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
+    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
+      if (!raw) return;
+      try { const parsed = JSON.parse(raw); setSessions(parsed); } catch {}
+    });
+  }, []);
+  const persist = useCallback((list: ChatSession[]) => {
+    setSessions(list);
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 50))).catch(() => {});
   }, []);
 
-  const contentBottomPadding = spacing.xl + (keyboardVisible ? 80 : bottomBarOffset + 120) + insets.bottom;
-  const inputBottomMargin = keyboardVisible ? 0 : bottomBarOffset;
+  useEffect(() => {
+    const s1 = Keyboard.addListener('keyboardDidShow', () => setKbVisible(true));
+    const s2 = Keyboard.addListener('keyboardDidHide', () => setKbVisible(false));
+    return () => { s1.remove(); s2.remove(); };
+  }, []);
 
-  const handleSend = async () => {
-    if (!inputText.trim() || sending) return;
-    const userMsg: ChatMessage = {
-      role: 'user',
-      text: inputText.trim(),
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setInputText('');
-    setShowWelcome(false);
+  /* ── New chat ── */
+  const newChat = useCallback(() => {
+    const s: ChatSession = { id: uid(), title: 'New Chat', messages: [], mode, created: Date.now() };
+    const updated = [s, ...sessions];
+    persist(updated);
+    setActiveId(s.id);
+    setHistoryOpen(false);
+  }, [sessions, mode, persist]);
+
+  /* ── Send ── */
+  const handleSend = useCallback(async (text?: string) => {
+    const msg = (text ?? input).trim();
+    if (!msg || sending) return;
+    setInput('');
+
+    let session = active;
+    let list = [...sessions];
+    if (!session) {
+      session = { id: uid(), title: msg.slice(0, 40), messages: [], mode, created: Date.now() };
+      list = [session, ...list];
+    }
+
+    const userMsg: ChatMsg = { id: uid(), role: 'user', text: msg, time: now() };
+    session = { ...session, messages: [...session.messages, userMsg], title: session.messages.length === 0 ? msg.slice(0, 40) : session.title };
+    list = list.map(s => s.id === session!.id ? session! : s);
+    persist(list);
+    setActiveId(session.id);
 
     setSending(true);
     try {
-      const responseText = await sendChatMessage(userMsg.text);
-      const assistantMsg: ChatMessage = {
-        role: 'assistant',
-        text: responseText,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      const res: ChatResponse = await sendChatMessage(msg, mode);
+      const botMsg: ChatMsg = { id: uid(), role: 'assistant', text: res.response, time: now(), intent: res.intent?.intent };
+      session = { ...session, messages: [...session.messages, botMsg] };
+      list = list.map(s => s.id === session!.id ? session! : s);
+      persist(list);
     } catch {
-      const assistantMsg: ChatMessage = {
-        role: 'assistant',
-        text: 'Unable to reach backend. Check your connection and try again.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      const errMsg: ChatMsg = { id: uid(), role: 'assistant', text: 'Could not reach the server. Please check your connection.', time: now() };
+      session = { ...session, messages: [...session.messages, errMsg] };
+      list = list.map(s => s.id === session!.id ? session! : s);
+      persist(list);
     } finally {
       setSending(false);
+      setTimeout(() => flatRef.current?.scrollToEnd({ animated: true }), 200);
     }
+  }, [input, sending, active, sessions, mode, persist]);
+
+  const deleteSession = useCallback((id: string) => {
+    const updated = sessions.filter(s => s.id !== id);
+    persist(updated);
+    if (activeId === id) setActiveId(null);
+  }, [sessions, activeId, persist]);
+
+  /* ── Render ─────────────────────────────── */
+  const renderMsg = ({ item }: { item: ChatMsg }) => {
+    const isUser = item.role === 'user';
+    return (
+      <View style={[st.msgWrap, isUser ? st.msgWrapUser : st.msgWrapBot]}>
+        {!isUser && (
+          <View style={st.botAvatar}>
+            <MaterialCommunityIcons name="star-four-points" size={14} color={colors.limeDeep} />
+          </View>
+        )}
+        <View style={isUser ? st.userBubble : st.botBubble}>
+          <LatexText text={item.text} textStyle={isUser ? st.userText : st.botText} containerStyle={{ alignSelf: 'stretch' }} />
+          <View style={st.msgFooter}>
+            {item.intent && <Text style={st.intentBadge}>{item.intent}</Text>}
+            <Text style={st.msgTime}>{item.time}</Text>
+          </View>
+        </View>
+      </View>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={bottomBarOffset + insets.bottom}
-      >
-        {/* Header */}
-        <View style={styles.headerRow}>
-          <View>
-            <View style={styles.brandRow}>
-              <Text style={styles.screenTitle}>Chat Assistant</Text>
-              <Text style={styles.sparkle}>✦✦</Text>
-            </View>
-            <Text style={styles.screenSubtitle}>Your AI study companion for NEET</Text>
+    <SafeAreaView style={st.safe} edges={['top']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+
+        {/* ── Header ── */}
+        <View style={st.header}>
+          <TouchableOpacity style={st.iconBtn} onPress={() => nav.dispatch(DrawerActions.openDrawer())}>
+            <Feather name="menu" size={20} color={colors.text} />
+          </TouchableOpacity>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={st.headerTitle}>NEET Dost <Text style={{ color: colors.limeDeep }}>✦</Text></Text>
+            <Text style={st.headerSub}>{MODE_META[mode].label} Mode</Text>
           </View>
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              style={styles.iconButton}
-              activeOpacity={0.85}
-              onPress={openDrawer}
-            >
-              <Feather name="menu" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.iconButton}
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('Notifications')}
-            >
-              <Feather name="clock" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.avatarWrap}
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('Profile' as never)}
-            >
-              <View style={styles.avatarAccent} />
-              <Text style={styles.avatarText}>M</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity style={st.iconBtn} onPress={() => setHistoryOpen(true)}>
+            <Feather name="clock" size={20} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity style={[st.iconBtn, { backgroundColor: colors.lime }]} onPress={newChat}>
+            <Feather name="edit" size={18} color={colors.black} />
+          </TouchableOpacity>
         </View>
 
-        {/* Subject Filter */}
-        {!keyboardVisible ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subjectScroll}>
-            <View style={styles.subjectChips}>
-              {SUBJECTS.map((subject) => {
-                const active = selectedSubject === subject;
+        {/* ── Mode Selector ── */}
+        {!kbVisible && (
+          <View style={st.modeRow}>
+            {(Object.keys(MODE_META) as ChatMode[]).map(m => {
+              const meta = MODE_META[m];
+              const act = mode === m;
+              return (
+                <TouchableOpacity key={m} style={[st.modePill, act && { backgroundColor: meta.color + '22', borderColor: meta.color }]}
+                  onPress={() => setMode(m)} activeOpacity={0.8}>
+                  <MaterialCommunityIcons name={meta.icon as never} size={14} color={act ? meta.color : colors.textMuted} />
+                  <Text style={[st.modeLabel, act && { color: meta.color, fontWeight: '800' }]}>{meta.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        {/* ── Messages ── */}
+        {messages.length === 0 ? (
+          <ScrollView contentContainerStyle={st.welcomeWrap} showsVerticalScrollIndicator={false}>
+            <View style={st.welcomeCard}>
+              <View style={[st.welcomeIconWrap, { backgroundColor: MODE_META[mode].color + '22' }]}>
+                <MaterialCommunityIcons name={MODE_META[mode].icon as never} size={32} color={MODE_META[mode].color} />
+              </View>
+              <Text style={st.welcomeTitle}>Hi there! 👋</Text>
+              <Text style={st.welcomeDesc}>{MODE_META[mode].desc}</Text>
+              <Text style={st.welcomeSub}>Ask me anything about NEET preparation</Text>
+            </View>
+            <Text style={st.sugTitle}>Try asking</Text>
+            {SUGGESTIONS[mode].map(s => (
+              <TouchableOpacity key={s.text} style={st.sugCard} onPress={() => handleSend(s.text)} activeOpacity={0.85}>
+                <View style={st.sugIcon}>
+                  <MaterialCommunityIcons name={s.icon as never} size={18} color={colors.text} />
+                </View>
+                <Text style={st.sugText} numberOfLines={2}>{s.text}</Text>
+                <Feather name="arrow-up-right" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
+            ))}
+            <Text style={st.disclaimer}>AI can make mistakes. Verify important info with teachers.</Text>
+          </ScrollView>
+        ) : (
+          <FlatList
+            ref={flatRef}
+            data={messages}
+            keyExtractor={m => m.id}
+            renderItem={renderMsg}
+            contentContainerStyle={{ padding: spacing.lg, paddingBottom: 20, gap: 12 }}
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => flatRef.current?.scrollToEnd({ animated: false })}
+          />
+        )}
+
+        {/* ── Typing indicator ── */}
+        {sending && (
+          <View style={st.typingRow}>
+            <View style={st.botAvatar}><MaterialCommunityIcons name="star-four-points" size={12} color={colors.limeDeep} /></View>
+            <Text style={st.typingText}>Thinking...</Text>
+          </View>
+        )}
+
+        {/* ── Input ── */}
+        <View style={[st.inputSection, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+          <View style={st.inputRow}>
+            <TouchableOpacity style={st.addBtn} activeOpacity={0.85}>
+              <Feather name="plus" size={20} color={colors.text} />
+            </TouchableOpacity>
+            <View style={st.inputBar}>
+              <TextInput style={st.input} placeholder="Ask anything about NEET..." placeholderTextColor={colors.textMuted}
+                value={input} onChangeText={setInput} onSubmitEditing={() => handleSend()} multiline maxLength={500} />
+            </View>
+            {input.trim() ? (
+              <TouchableOpacity style={[st.sendBtn, st.sendBtnActive]}
+                onPress={() => handleSend()} activeOpacity={0.85} disabled={sending}>
+                <Feather name="arrow-up" size={20} color="#FFF" />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity style={st.micBtn} activeOpacity={0.85}>
+                <Feather name="mic" size={20} color="#FFF" />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+
+      {/* ── History Modal ── */}
+      <Modal visible={historyOpen} transparent animationType="slide" onRequestClose={() => setHistoryOpen(false)}>
+        <View style={st.modalOverlay}>
+          <View style={st.modalContent}>
+            <View style={st.modalHeader}>
+              <Text style={st.modalTitle}>Chat History</Text>
+              <TouchableOpacity onPress={() => setHistoryOpen(false)} style={st.modalClose}>
+                <Feather name="x" size={20} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={st.newChatBtn} onPress={newChat} activeOpacity={0.85}>
+              <Feather name="plus" size={18} color={colors.black} />
+              <Text style={st.newChatText}>New Chat</Text>
+            </TouchableOpacity>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 12 }}>
+              {sessions.length === 0 ? (
+                <Text style={st.emptyHistory}>No chats yet. Start a conversation!</Text>
+              ) : sessions.map(s => {
+                const isActive = s.id === activeId;
+                const lastMsg = s.messages[s.messages.length - 1];
                 return (
-                  <TouchableOpacity
-                    key={subject}
-                    style={[styles.chip, active && styles.chipActive]}
-                    activeOpacity={0.85}
-                    onPress={() => setSelectedSubject(subject)}
-                  >
-                    <MaterialCommunityIcons
-                      name={SUBJECT_ICONS[subject] as never}
-                      size={14}
-                      color={active ? colors.black : colors.textSoft}
-                    />
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{subject}</Text>
+                  <TouchableOpacity key={s.id} style={[st.historyItem, isActive && st.historyItemActive]}
+                    onPress={() => { setActiveId(s.id); setMode(s.mode as ChatMode); setHistoryOpen(false); }} activeOpacity={0.85}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={st.historyTitle} numberOfLines={1}>{s.title}</Text>
+                      <Text style={st.historyPreview} numberOfLines={1}>
+                        {lastMsg ? lastMsg.text.slice(0, 60) : 'Empty chat'}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                      <Text style={st.historyDate}>{new Date(s.created).toLocaleDateString()}</Text>
+                      <TouchableOpacity onPress={() => deleteSession(s.id)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <Feather name="trash-2" size={14} color={colors.red} />
+                      </TouchableOpacity>
+                    </View>
                   </TouchableOpacity>
                 );
               })}
-              <TouchableOpacity style={styles.scrollArrow} activeOpacity={0.85}>
-                <Feather name="arrow-right" size={16} color={colors.textSoft} />
-              </TouchableOpacity>
-            </View>
-          </ScrollView>
-        ) : null}
-
-        {/* Chat Content */}
-        <ScrollView
-          style={styles.chatArea}
-          contentContainerStyle={[styles.chatContent, { paddingBottom: contentBottomPadding }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Welcome Card */}
-          {showWelcome || messages.length <= 2 ? (
-            <>
-              <LinearGradient
-                colors={['#E9F78C', '#D9F74A']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={[styles.welcomeCard, isNarrow && styles.welcomeCardNarrow]}
-              >
-                <View style={styles.welcomeLeft}>
-                  <Text style={styles.welcomeTitle}>Hi there! 👋</Text>
-                  <Text style={styles.welcomeText}>
-                    How can I help you with{'\n'}your NEET preparation today?
-                  </Text>
-                </View>
-                <View style={styles.welcomeRight}>
-                  <View style={styles.robotFace}>
-                    <View style={styles.robotEye} />
-                    <View style={styles.robotEye} />
-                    <View style={styles.robotMouth} />
-                  </View>
-                </View>
-              </LinearGradient>
-
-              {/* Quick Suggestions */}
-              <Text style={styles.suggestionsTitle}>Try asking about</Text>
-              <View style={styles.suggestionsGrid}>
-                {CHAT_SUGGESTIONS.map((suggestion) => (
-                  <TouchableOpacity
-                    key={suggestion.text}
-                    style={[styles.suggestionCard, isNarrow && styles.suggestionCardNarrow]}
-                    activeOpacity={0.85}
-                    onPress={() => {
-                      setInputText(suggestion.text);
-                      setShowWelcome(false);
-                    }}
-                  >
-                    <View style={[styles.suggestionIconWrap, { backgroundColor: suggestion.bg }]}>
-                      <MaterialCommunityIcons name={suggestion.icon as never} size={18} color={colors.text} />
-                    </View>
-                    <Text style={styles.suggestionText} numberOfLines={2}>{suggestion.text}</Text>
-                    <Feather name="chevron-right" size={14} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </>
-          ) : null}
-
-          {/* Messages */}
-          {messages.map((msg, index) => (
-            <View key={index} style={msg.role === 'user' ? styles.userMsgWrap : styles.assistantMsgWrap}>
-              {msg.role === 'assistant' ? (
-                <View style={styles.assistantAvatarSmall}>
-                  <MaterialCommunityIcons name="star-four-points" size={14} color={colors.limeDeep} />
-                </View>
-              ) : null}
-              <View style={msg.role === 'user' ? styles.userBubble : styles.assistantBubble}>
-                <LatexText
-                  text={msg.text}
-                  textStyle={msg.role === 'user' ? styles.userMsgText : styles.assistantMsgText}
-                  containerStyle={styles.msgTextWrap}
-                />
-                <View style={styles.msgFooter}>
-                  {msg.role === 'user' ? (
-                    <Feather name="check" size={12} color={colors.limeDeep} />
-                  ) : null}
-                  <Text style={styles.msgTimestamp}>{msg.timestamp}</Text>
-                </View>
-              </View>
-              {msg.role === 'assistant' ? (
-                <View style={styles.msgActions}>
-                  <TouchableOpacity activeOpacity={0.85}><Feather name="copy" size={14} color={colors.textMuted} /></TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.85}><Feather name="volume-2" size={14} color={colors.textMuted} /></TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.85}><Feather name="thumbs-up" size={14} color={colors.textMuted} /></TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.85}><Feather name="thumbs-down" size={14} color={colors.textMuted} /></TouchableOpacity>
-                </View>
-              ) : null}
-            </View>
-          ))}
-
-          {/* Follow-up suggestions */}
-          {messages.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.followUpScroll}>
-              <View style={styles.followUpRow}>
-                {CHAT_FOLLOWUPS.map((text) => (
-                  <TouchableOpacity
-                    key={text}
-                    style={styles.followUpChip}
-                    activeOpacity={0.85}
-                    onPress={() => setInputText(text)}
-                  >
-                    <Text style={styles.followUpText}>{text}</Text>
-                  </TouchableOpacity>
-                ))}
-                <TouchableOpacity style={styles.followUpRefresh} activeOpacity={0.85}>
-                  <Feather name="refresh-cw" size={14} color={colors.textMuted} />
-                </TouchableOpacity>
-              </View>
             </ScrollView>
-          ) : null}
-        </ScrollView>
-
-        {/* Input Bar */}
-        <View
-          style={[
-            styles.inputSection,
-            { paddingBottom: spacing.sm + insets.bottom, marginBottom: inputBottomMargin },
-          ]}
-        >
-          <View style={styles.inputRow}>
-            <TouchableOpacity style={styles.addButton} activeOpacity={0.85}>
-              <Feather name="plus" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <View style={styles.inputBar}>
-              <TextInput
-                style={styles.input}
-                placeholder="Ask anything about NEET..."
-                placeholderTextColor={colors.textMuted}
-                value={inputText}
-                onChangeText={setInputText}
-                onSubmitEditing={handleSend}
-              />
-              <TouchableOpacity
-                style={[styles.sendButton, inputText ? styles.sendButtonActive : null]}
-                activeOpacity={0.85}
-                onPress={handleSend}
-              >
-                <Feather name="send" size={18} color={inputText ? colors.lime : colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity style={styles.micButton} activeOpacity={0.85}>
-              <Feather name="mic" size={20} color={colors.surface} />
-            </TouchableOpacity>
           </View>
-
-          {!keyboardVisible ? (
-            <>
-              <View style={styles.modeRow}>
-                {MODES.map((mode) => (
-                  <View key={mode.key} style={[styles.modePill, mode.active && styles.modePillActive]}>
-                    <MaterialCommunityIcons
-                      name={mode.icon as never}
-                      size={14}
-                      color={mode.active ? colors.limeDeep : colors.textMuted}
-                    />
-                    <Text style={[styles.modeText, mode.active && styles.modeTextActive]}>{mode.key}</Text>
-                  </View>
-                ))}
-              </View>
-
-              <Text style={styles.disclaimer}>AI can make mistakes. Please verify important information.</Text>
-            </>
-          ) : null}
         </View>
-      </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
-  container: { flex: 1 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingHorizontal: spacing.lg, marginTop: spacing.sm },
-  brandRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
-  screenTitle: { fontSize: 25, fontWeight: '800', color: colors.text },
-  sparkle: { color: colors.limeDeep, fontSize: 14, lineHeight: 24, marginTop: 2 },
-  screenSubtitle: { marginTop: 4, color: colors.textMuted, fontSize: typography.subtitle },
-  headerActions: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  iconButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', ...shadow },
-  avatarWrap: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', ...shadow },
-  avatarAccent: { position: 'absolute', right: -4, top: -4, width: 30, height: 30, borderRadius: 15, backgroundColor: colors.lime },
-  avatarText: { fontSize: 18, fontWeight: '800', color: colors.text },
-  subjectScroll: { marginTop: spacing.md, maxHeight: 60 },
-  subjectChips: { flexDirection: 'row', gap: 8, paddingHorizontal: spacing.lg, alignItems: 'center' },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#EFEFEA', borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 8, height: 44, alignSelf: 'flex-start' },
-  chipActive: { backgroundColor: colors.lime },
-  chipText: { color: colors.textSoft, fontSize: typography.body, fontWeight: '600' },
-  chipTextActive: { color: colors.black },
-  scrollArrow: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#EFEFEA', alignItems: 'center', justifyContent: 'center' },
-  chatArea: { flex: 1, marginTop: spacing.md },
-  chatContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md, gap: spacing.md },
-  welcomeCard: { borderRadius: radius.lg, padding: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 120 },
-  welcomeCardNarrow: { flexDirection: 'column', alignItems: 'flex-start' },
-  welcomeLeft: { flex: 1 },
-  welcomeTitle: { fontSize: 20, fontWeight: '800', color: colors.text },
-  welcomeText: { marginTop: 8, color: colors.text, fontSize: typography.subtitle, lineHeight: 20 },
-  welcomeRight: { width: 80, alignItems: 'center' },
-  robotFace: { width: 60, height: 60, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.5)', justifyContent: 'center', alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 12 },
-  robotEye: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.black },
-  robotMouth: { width: 24, height: 6, borderRadius: 3, backgroundColor: colors.black, marginTop: 2 },
-  suggestionsTitle: { fontSize: typography.subtitle, fontWeight: '700', color: colors.text },
-  suggestionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  suggestionCard: { width: '48%', backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 10, ...shadow },
-  suggestionCardNarrow: { width: '100%' },
-  suggestionIconWrap: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  suggestionText: { flex: 1, color: colors.text, fontSize: typography.body, lineHeight: 16 },
-  userMsgWrap: { alignItems: 'flex-end' },
-  assistantMsgWrap: { gap: 6 },
-  assistantAvatarSmall: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#F0F7D6', alignItems: 'center', justifyContent: 'center' },
-  userBubble: { maxWidth: '80%', backgroundColor: '#F5F5F1', borderRadius: 20, borderBottomRightRadius: 6, padding: 14 },
-  assistantBubble: { maxWidth: '90%', backgroundColor: colors.surface, borderRadius: 20, borderTopLeftRadius: 6, padding: 14, ...shadow },
-  msgTextWrap: { alignSelf: 'stretch' },
-  userMsgText: { color: colors.text, fontSize: typography.subtitle, lineHeight: 20 },
-  assistantMsgText: { color: colors.text, fontSize: typography.subtitle, lineHeight: 20 },
-  msgFooter: { flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'flex-end', marginTop: 6 },
-  msgTimestamp: { color: colors.textMuted, fontSize: 10 },
-  msgActions: { flexDirection: 'row', gap: 16, paddingLeft: 34 },
-  followUpScroll: { marginTop: 4 },
-  followUpRow: { flexDirection: 'row', gap: 8 },
-  followUpChip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 10 },
-  followUpText: { color: colors.textSoft, fontSize: typography.body },
-  followUpRefresh: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  inputSection: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  addButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#EFEFEA', alignItems: 'center', justifyContent: 'center' },
-  inputBar: { flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: radius.pill, paddingLeft: 16, paddingRight: 6, height: 48, ...shadow },
-  input: { flex: 1, color: colors.text, fontSize: typography.subtitle },
-  sendButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  sendButtonActive: { backgroundColor: colors.black },
-  micButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.limeDeep, alignItems: 'center', justifyContent: 'center' },
-  modeRow: { flexDirection: 'row', gap: 8, marginTop: 10, justifyContent: 'center' },
-  modePill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#EFEFEA', borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 8 },
-  modePillActive: { backgroundColor: '#F0F7D6', borderWidth: 1, borderColor: '#D8EE7B' },
-  modeText: { color: colors.textMuted, fontSize: typography.caption, fontWeight: '600' },
-  modeTextActive: { color: colors.limeDeep },
+/* ── Styles ─────────────────────────────── */
+const st = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: spacing.lg, paddingVertical: 8 },
+  headerTitle: { fontSize: 17, fontWeight: '800', color: colors.text },
+  headerSub: { fontSize: 10, color: colors.textMuted },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', ...shadow },
+
+  modeRow: { flexDirection: 'row', gap: 8, paddingHorizontal: spacing.lg, paddingBottom: 8 },
+  modePill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: 'transparent', ...shadow },
+  modeLabel: { fontSize: 11, fontWeight: '600', color: colors.textMuted },
+
+  welcomeWrap: { padding: spacing.lg, gap: 12, paddingBottom: 40 },
+  welcomeCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: 24, alignItems: 'center', gap: 8, ...shadow },
+  welcomeIconWrap: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  welcomeTitle: { fontSize: 22, fontWeight: '800', color: colors.text },
+  welcomeDesc: { fontSize: 13, color: colors.textSoft, textAlign: 'center' },
+  welcomeSub: { fontSize: 11, color: colors.textMuted, marginTop: 4 },
+
+  sugTitle: { fontSize: 13, fontWeight: '700', color: colors.textSoft, paddingLeft: 4 },
+  sugCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: radius.md, padding: 14, ...shadow },
+  sugIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#F1EEFF', alignItems: 'center', justifyContent: 'center' },
+  sugText: { flex: 1, fontSize: 13, color: colors.text, lineHeight: 18 },
   disclaimer: { textAlign: 'center', color: colors.textMuted, fontSize: 10, marginTop: 8 },
+
+  msgWrap: { gap: 4 },
+  msgWrapUser: { alignItems: 'flex-end' },
+  msgWrapBot: { gap: 6 },
+  botAvatar: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#F0F7D6', alignItems: 'center', justifyContent: 'center' },
+  userBubble: { maxWidth: '80%', backgroundColor: '#F0F0EC', borderRadius: 20, borderBottomRightRadius: 6, padding: 14 },
+  botBubble: { maxWidth: '90%', backgroundColor: colors.surface, borderRadius: 20, borderTopLeftRadius: 6, padding: 14, ...shadow },
+  userText: { color: colors.text, fontSize: 14, lineHeight: 20 },
+  botText: { color: colors.text, fontSize: 14, lineHeight: 20 },
+  msgFooter: { flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'flex-end', marginTop: 6 },
+  intentBadge: { fontSize: 9, fontWeight: '700', color: colors.blue, backgroundColor: '#E3F2FD', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+  msgTime: { fontSize: 9, color: colors.textMuted },
+
+  typingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: spacing.lg, paddingBottom: 8 },
+  typingText: { fontSize: 12, color: colors.textMuted, fontStyle: 'italic' },
+
+  inputSection: { paddingHorizontal: spacing.lg, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  inputBar: { flex: 1, backgroundColor: colors.surface, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 8, minHeight: 48, maxHeight: 120, ...shadow },
+  input: { color: colors.text, fontSize: 14, maxHeight: 100 },
+  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#E0E0DC', alignItems: 'center', justifyContent: 'center' },
+  sendBtnActive: { backgroundColor: colors.black },
+  addBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#EFEFEA', alignItems: 'center', justifyContent: 'center' },
+  micBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.limeDeep, alignItems: 'center', justifyContent: 'center' },
+
+  // History Modal
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  modalContent: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, maxHeight: '80%' },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: colors.text },
+  modalClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  newChatBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.lime, borderRadius: radius.md, paddingVertical: 14, marginTop: 12 },
+  newChatText: { fontSize: 14, fontWeight: '700', color: colors.black },
+  emptyHistory: { textAlign: 'center', color: colors.textMuted, fontSize: 13, marginTop: 30 },
+  historyItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.md, borderBottomWidth: 0.5, borderBottomColor: colors.border },
+  historyItemActive: { backgroundColor: '#F0F7D6' },
+  historyTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  historyPreview: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
+  historyDate: { fontSize: 9, color: colors.textMuted },
 });
