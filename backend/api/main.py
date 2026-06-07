@@ -1,4 +1,4 @@
-"""FastAPI app for NEET Dost analytics, questions, and ML endpoints."""
+"""FastAPI app for NEET Dost analytics, questions, and ML endpoints. (v2)"""
 
 from __future__ import annotations
 

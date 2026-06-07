@@ -1,4 +1,4 @@
-"""Application bootstrap helpers for shared API state."""
+"""Application bootstrap helpers for shared API state. (v2 prediction engine)"""
 
 from __future__ import annotations
 
