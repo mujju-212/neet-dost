@@ -175,12 +175,22 @@ export type PredictionItem = {
   subject: string;
   classLevel: string;
   probability: number;
-  confidence: 'HIGH' | 'MEDIUM';
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  confidenceScore: number;
   trend: string;
   trendDelta: string;
   sparkline: number[];
   icon: string;
   color: string;
+  direction: string;
+  avgPerYear: number;
+  count: number;
+  weightage: number;
+  streak: number;
+  yearsGap: number | null;
+  isOverdue: boolean;
+  reasons: string[];
+  expectedQ: { low: number; high: number; marks_low: number; marks_high: number };
 };
 
 export type PredictionsData = {

@@ -1,5 +1,12 @@
 import { colors } from '../theme/tokens';
-import type { AnalyticsData, HomeData, PredictionsData, QuestionBrowserChapter } from '../types';
+import type { AnalyticsData, HomeData, PredictionItem, PredictionsData, QuestionBrowserChapter } from '../types';
+
+const mkP = (p: Partial<PredictionItem> & { rank: number; chapter: string; subject: string; probability: number; confidence: 'HIGH' | 'MEDIUM' | 'LOW' }): PredictionItem => ({
+  classLevel: 'Class 12', trend: '', trendDelta: '', sparkline: [], icon: '', color: colors.limeDeep,
+  confidenceScore: p.probability, direction: 'Stable', avgPerYear: 3, count: 20, weightage: 4,
+  streak: 0, yearsGap: null, isOverdue: false, reasons: [], expectedQ: { low: 1, high: 3, marks_low: 4, marks_high: 12 },
+  ...p,
+});
 
 export const homeData: HomeData = {
   greeting: 'Welcome back,\nMujju',
@@ -303,23 +310,23 @@ export const predictionsData: PredictionsData = {
   confidenceTrend: [2, 2, 2.5, 3, 3.2, 3.9, 3.7, 4.3, 5.4],
   predictions: {
     All: [
-      { rank: 1, chapter: 'Current Electricity', subject: 'Physics', classLevel: 'Class 12', probability: 92, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 18%', sparkline: [2, 3, 2.6, 3.5, 3.2, 4.0, 5.0], icon: 'flash', color: colors.limeDeep },
-      { rank: 2, chapter: 'Molecular Basis of Inheritance', subject: 'Biology', classLevel: 'Class 12', probability: 89, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 12%', sparkline: [2.3, 2.9, 2.8, 3.5, 3.3, 4.1, 4.5], icon: 'dna', color: colors.limeDeep },
-      { rank: 3, chapter: 'Aldehydes & Ketones', subject: 'Chemistry', classLevel: 'Class 12', probability: 78, confidence: 'HIGH', trend: 'Appeared 5/7 years', trendDelta: '+ 10%', sparkline: [1.6, 2.0, 2.2, 2.4, 2.3, 3.0, 3.4], icon: 'flask-outline', color: colors.limeDeep },
-      { rank: 4, chapter: 'Ray Optics', subject: 'Physics', classLevel: 'Class 12', probability: 68, confidence: 'MEDIUM', trend: 'Appeared 5/7 years', trendDelta: '+ 6%', sparkline: [1.4, 1.8, 1.7, 2.5, 2.3, 2.8, 3.0], icon: 'image-filter-center-focus', color: colors.yellow },
-      { rank: 5, chapter: 'Environmental Issues', subject: 'Biology', classLevel: 'Class 12', probability: 64, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 5%', sparkline: [1.0, 1.1, 1.0, 1.2, 1.1, 1.8, 1.7], icon: 'leaf-off', color: colors.red },
+      mkP({ rank: 1, chapter: 'Current Electricity', subject: 'Physics', probability: 92, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 18%', sparkline: [2, 3, 2.6, 3.5, 3.2, 4.0, 5.0], icon: 'flash', color: colors.limeDeep }),
+      mkP({ rank: 2, chapter: 'Molecular Basis of Inheritance', subject: 'Biology', probability: 89, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 12%', sparkline: [2.3, 2.9, 2.8, 3.5, 3.3, 4.1, 4.5], icon: 'dna', color: colors.limeDeep }),
+      mkP({ rank: 3, chapter: 'Aldehydes & Ketones', subject: 'Chemistry', probability: 78, confidence: 'HIGH', trend: 'Appeared 5/7 years', trendDelta: '+ 10%', sparkline: [1.6, 2.0, 2.2, 2.4, 2.3, 3.0, 3.4], icon: 'flask-outline', color: colors.limeDeep }),
+      mkP({ rank: 4, chapter: 'Ray Optics', subject: 'Physics', probability: 68, confidence: 'MEDIUM', trend: 'Appeared 5/7 years', trendDelta: '+ 6%', sparkline: [1.4, 1.8, 1.7, 2.5, 2.3, 2.8, 3.0], icon: 'image-filter-center-focus', color: colors.yellow }),
+      mkP({ rank: 5, chapter: 'Environmental Issues', subject: 'Biology', probability: 64, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 5%', sparkline: [1.0, 1.1, 1.0, 1.2, 1.1, 1.8, 1.7], icon: 'leaf-off', color: colors.red }),
     ],
     Biology: [
-      { rank: 1, chapter: 'Molecular Basis of Inheritance', subject: 'Biology', classLevel: 'Class 12', probability: 89, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 12%', sparkline: [2.3, 2.9, 2.8, 3.5, 3.3, 4.1, 4.5], icon: 'dna', color: colors.limeDeep },
-      { rank: 2, chapter: 'Environmental Issues', subject: 'Biology', classLevel: 'Class 12', probability: 64, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 5%', sparkline: [1.0, 1.1, 1.0, 1.2, 1.1, 1.8, 1.7], icon: 'leaf-off', color: colors.red },
+      mkP({ rank: 1, chapter: 'Molecular Basis of Inheritance', subject: 'Biology', probability: 89, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 12%', sparkline: [2.3, 2.9, 2.8, 3.5, 3.3, 4.1, 4.5], icon: 'dna', color: colors.limeDeep }),
+      mkP({ rank: 2, chapter: 'Environmental Issues', subject: 'Biology', probability: 64, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 5%', sparkline: [1.0, 1.1, 1.0, 1.2, 1.1, 1.8, 1.7], icon: 'leaf-off', color: colors.red }),
     ],
     Chemistry: [
-      { rank: 1, chapter: 'Aldehydes & Ketones', subject: 'Chemistry', classLevel: 'Class 12', probability: 78, confidence: 'HIGH', trend: 'Appeared 5/7 years', trendDelta: '+ 10%', sparkline: [1.6, 2.0, 2.2, 2.4, 2.3, 3.0, 3.4], icon: 'flask-outline', color: colors.limeDeep },
-      { rank: 2, chapter: 'p-Block Elements', subject: 'Chemistry', classLevel: 'Class 11', probability: 67, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 7%', sparkline: [1.4, 1.7, 1.9, 1.8, 2.4, 2.6, 2.8], icon: 'atom', color: colors.yellow },
+      mkP({ rank: 1, chapter: 'Aldehydes & Ketones', subject: 'Chemistry', probability: 78, confidence: 'HIGH', trend: 'Appeared 5/7 years', trendDelta: '+ 10%', sparkline: [1.6, 2.0, 2.2, 2.4, 2.3, 3.0, 3.4], icon: 'flask-outline', color: colors.limeDeep }),
+      mkP({ rank: 2, chapter: 'p-Block Elements', subject: 'Chemistry', probability: 67, confidence: 'MEDIUM', trend: 'Appeared 4/7 years', trendDelta: '+ 7%', sparkline: [1.4, 1.7, 1.9, 1.8, 2.4, 2.6, 2.8], icon: 'atom', color: colors.yellow }),
     ],
     Physics: [
-      { rank: 1, chapter: 'Current Electricity', subject: 'Physics', classLevel: 'Class 12', probability: 92, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 18%', sparkline: [2, 3, 2.6, 3.5, 3.2, 4.0, 5.0], icon: 'flash', color: colors.limeDeep },
-      { rank: 2, chapter: 'Ray Optics', subject: 'Physics', classLevel: 'Class 12', probability: 68, confidence: 'MEDIUM', trend: 'Appeared 5/7 years', trendDelta: '+ 6%', sparkline: [1.4, 1.8, 1.7, 2.5, 2.3, 2.8, 3.0], icon: 'image-filter-center-focus', color: colors.yellow },
+      mkP({ rank: 1, chapter: 'Current Electricity', subject: 'Physics', probability: 92, confidence: 'HIGH', trend: 'Appeared 6/7 years', trendDelta: '+ 18%', sparkline: [2, 3, 2.6, 3.5, 3.2, 4.0, 5.0], icon: 'flash', color: colors.limeDeep }),
+      mkP({ rank: 2, chapter: 'Ray Optics', subject: 'Physics', probability: 68, confidence: 'MEDIUM', trend: 'Appeared 5/7 years', trendDelta: '+ 6%', sparkline: [1.4, 1.8, 1.7, 2.5, 2.3, 2.8, 3.0], icon: 'image-filter-center-focus', color: colors.yellow }),
     ],
   },
   distribution: {

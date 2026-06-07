@@ -285,8 +285,10 @@ function mapHotTopics(items: Array<Record<string, any>>): HomeData['hotRightNow'
 
 function mapPredictionItems(items: Array<Record<string, any>>): PredictionItem[] {
   return items.map((item) => {
-    const probability = clamp(Math.round((item.Prediction_Score ?? 0) * 100), 10, 99);
-    const confidence = item.Confidence?.toString().toUpperCase() === 'HIGH' ? 'HIGH' : 'MEDIUM';
+    const confidenceScore = Number(item.Confidence_Score ?? clamp(Math.round((item.Prediction_Score ?? 0) * 100), 10, 99));
+    const probability = confidenceScore;
+    const confLabel = item.Confidence?.toString().toUpperCase();
+    const confidence = confLabel === 'HIGH' ? 'HIGH' as const : confLabel === 'LOW' ? 'LOW' as const : 'MEDIUM' as const;
     const trendDelta = `${item.Trend_Score ? '+' : ''}${Math.round((item.Trend_Score ?? 0) * 10)}%`;
     const sparkline = [
       (item.Freq_Score ?? 0) * 5,
@@ -296,6 +298,9 @@ function mapPredictionItems(items: Array<Record<string, any>>): PredictionItem[]
       (item.Freq_Score ?? 0) * 6,
     ].map((val) => Number(val.toFixed(2)));
 
+    const expectedQ = item.Expected_Q ?? { low: 1, high: 2, marks_low: 4, marks_high: 8 };
+    const reasons: string[] = Array.isArray(item.Reasons) ? item.Reasons : [];
+
     return {
       rank: item.Rank,
       chapter: item.Chapter_Name,
@@ -303,11 +308,21 @@ function mapPredictionItems(items: Array<Record<string, any>>): PredictionItem[]
       classLevel: 'Class 11-12',
       probability,
       confidence,
-      trend: `${item.Direction} • ${item.Avg_Per_Year} Qs/yr`,
+      confidenceScore,
+      trend: `${item.Direction ?? 'Stable'} • ${item.Avg_Per_Year ?? 0} Qs/yr`,
       trendDelta,
       sparkline,
       icon: subjectIcon(item.Subject),
-      color: confidence === 'HIGH' ? colors.limeDeep : colors.yellow,
+      color: confidence === 'HIGH' ? colors.limeDeep : confidence === 'LOW' ? colors.red : colors.yellow,
+      direction: String(item.Direction ?? 'Stable'),
+      avgPerYear: Number(item.Avg_Per_Year ?? 0),
+      count: Number(item.Count ?? 0),
+      weightage: Number(item.Percentage ?? 0),
+      streak: Number(item.Streak_Score ?? 0),
+      yearsGap: item.years_since_last != null ? Number(item.years_since_last) : null,
+      isOverdue: Boolean(item.is_overdue),
+      reasons,
+      expectedQ,
     };
   });
 }
@@ -1108,7 +1123,7 @@ export async function getAnalyticsData(): Promise<AnalyticsData> {
 }
 
 export async function getPredictionsData(): Promise<PredictionsData> {
-  const response = await getJson<any>('/api/predictions/chapters?top_n=30');
+  const response = await getJson<any>('/api/predictions/chapters?top_n=100');
   const items = Array.isArray(response?.items) ? response.items : [];
   const mapped = mapPredictionItems(items);
   const grouped: Record<SubjectFilter, PredictionItem[]> = {
@@ -1280,17 +1295,26 @@ export async function getAvailableFilters(subject?: string): Promise<{
   };
 }
 
-export async function sendChatMessage(message: string): Promise<string> {
-  const response = await fetch(`${API_BASE_URL}/api/chat`, {
+export type ChatResponse = {
+  response: string;
+  intent?: { intent: string; confidence: number };
+  data?: Record<string, any>;
+};
+
+export async function sendChatMessage(message: string, mode?: string): Promise<ChatResponse> {
+  const url = `${API_BASE_URL}/api/chat`;
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message: mode ? `[${mode}] ${message}` : message }),
   });
-  if (!response.ok) {
-    throw new Error('Chat request failed');
-  }
-  const data = await response.json();
-  return data.response ?? data.answer ?? data.message ?? 'I will get back with an answer soon.';
+  if (!res.ok) throw new Error('Chat request failed');
+  const data = await res.json();
+  return {
+    response: data.response ?? data.answer ?? 'I could not process that request.',
+    intent: data.intent,
+    data: data.data,
+  };
 }
 
 export async function getNotifications(): Promise<NotificationItem[]> {
@@ -1298,18 +1322,38 @@ export async function getNotifications(): Promise<NotificationItem[]> {
   return Array.isArray(response?.items) ? response.items : [];
 }
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 export async function getProfileData(): Promise<ProfileData> {
   const response = await getJson<any>('/api/profile');
+  
+  // Local overrides
+  let localOverrides: Partial<ProfileData['profile']> = {};
+  try {
+    const saved = await AsyncStorage.getItem('userProfile_override');
+    if (saved) localOverrides = JSON.parse(saved);
+  } catch (e) {}
+
   return {
     profile: {
-      name: response?.profile?.name ?? 'Student',
-      examYear: Number(response?.profile?.exam_year ?? 2026),
-      classLevel: response?.profile?.class_level ?? 'Class 12',
-      goal: response?.profile?.goal ?? '650+',
+      name: localOverrides.name ?? response?.profile?.name ?? 'Student',
+      examYear: Number(localOverrides.examYear ?? response?.profile?.exam_year ?? 2026),
+      classLevel: localOverrides.classLevel ?? response?.profile?.class_level ?? 'Class 12',
+      goal: localOverrides.goal ?? response?.profile?.goal ?? '650+',
     },
     stats: Array.isArray(response?.stats) ? response.stats : [],
     metrics: response?.metrics ?? {},
   };
+}
+
+export async function updateProfileData(updates: Partial<ProfileData['profile']>): Promise<void> {
+  try {
+    const current = await AsyncStorage.getItem('userProfile_override');
+    let data = {};
+    if (current) data = JSON.parse(current);
+    const newData = { ...data, ...updates };
+    await AsyncStorage.setItem('userProfile_override', JSON.stringify(newData));
+  } catch (e) {}
 }
 
 export async function getChapterQuestions(
