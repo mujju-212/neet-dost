@@ -1,7 +1,6 @@
 import React from 'react';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { HomeScreen } from '../screens/HomeScreen';
 import { AnalyticsScreen } from '../screens/AnalyticsScreen';
@@ -16,35 +15,23 @@ import { TestSetupScreen } from '../screens/TestSetupScreen';
 import { TestTakingScreen } from '../screens/TestTakingScreen';
 import { TestResultScreen } from '../screens/TestResultScreen';
 import { colors } from '../theme/tokens';
+import { CustomDrawerContent } from './CustomDrawerContent';
 import type { DrawerParamList, RootStackParamList } from './types';
 
 const Drawer = createDrawerNavigator<DrawerParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-const DRAWER_ICONS: Record<string, string> = {
-  Home: 'home-outline',
-  Analytics: 'chart-bar',
-  Predictions: 'star-four-points-outline',
-  "Q's": 'file-document-outline',
-  Tests: 'clipboard-list-outline',
-  Chat: 'chat-outline',
-};
 
 function DrawerNavigator() {
   return (
     <Drawer.Navigator
-      screenOptions={({ route }) => ({
+      drawerContent={(props) => <CustomDrawerContent {...props} />}
+      screenOptions={{
         headerShown: false,
-        swipeEnabled: false,
-        drawerActiveTintColor: colors.text,
-        drawerInactiveTintColor: colors.textMuted,
-        drawerStyle: { backgroundColor: colors.surface },
+        swipeEnabled: true,
+        drawerStyle: { backgroundColor: colors.surface, width: 280 },
         sceneContainerStyle: { backgroundColor: colors.background },
-        drawerIcon: ({ color, size }) => {
-          const iconName = DRAWER_ICONS[route.name] || 'circle-outline';
-          return <MaterialCommunityIcons name={iconName as never} size={size} color={color} />;
-        },
-      })}
+      }}
     >
       <Drawer.Screen name="Home" component={HomeScreen} />
       <Drawer.Screen name="Analytics" component={AnalyticsScreen} />
